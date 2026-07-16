@@ -5,22 +5,23 @@ A super simple FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
 """
 
-from fastapi import FastAPI, HTTPException
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import RedirectResponse
+import json
 import os
+from copy import deepcopy
 from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
 
 # Mount the static files directory
 current_dir = Path(__file__).parent
-app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
-          "static")), name="static")
+app.mount("/static", StaticFiles(directory=os.path.join(current_dir, "static")), name="static")
 
-# In-memory activity database
-activities = {
+DEFAULT_ACTIVITIES = {
     "Chess Club": {
         "description": "Learn strategies and compete in chess tournaments",
         "schedule": "Fridays, 3:30 PM - 5:00 PM",
@@ -78,6 +79,39 @@ activities = {
 }
 
 
+def get_data_file() -> Path:
+    configured_path = os.getenv("ACTIVITIES_DATA_FILE")
+    if configured_path:
+        return Path(configured_path)
+    return current_dir / "activities.json"
+
+
+def load_activities() -> dict:
+    data_file = get_data_file()
+    if data_file.exists():
+        try:
+            with data_file.open("r", encoding="utf-8") as handle:
+                loaded = json.load(handle)
+            if isinstance(loaded, dict):
+                return loaded
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    activities = deepcopy(DEFAULT_ACTIVITIES)
+    save_activities(activities)
+    return activities
+
+
+def save_activities(activities_data: dict) -> None:
+    data_file = get_data_file()
+    with data_file.open("w", encoding="utf-8") as handle:
+        json.dump(activities_data, handle, indent=2)
+        handle.write("\n")
+
+
+activities = load_activities()
+
+
 @app.get("/")
 def root():
     return RedirectResponse(url="/static/index.html")
@@ -107,6 +141,7 @@ def signup_for_activity(activity_name: str, email: str):
 
     # Add student
     activity["participants"].append(email)
+    save_activities(activities)
     return {"message": f"Signed up {email} for {activity_name}"}
 
 
@@ -129,4 +164,5 @@ def unregister_from_activity(activity_name: str, email: str):
 
     # Remove student
     activity["participants"].remove(email)
+    save_activities(activities)
     return {"message": f"Unregistered {email} from {activity_name}"}
